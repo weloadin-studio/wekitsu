@@ -95,6 +95,7 @@
         </p>
         <p class="error has-text-danger" v-if="isError">
           {{ $t('snapshots.create_error', 'Error creating snapshot') }}
+          <span v-if="errorDetail">: {{ errorDetail }}</span>
         </p>
 
         <div class="field is-grouped is-grouped-right mt-4">
@@ -164,6 +165,7 @@ export default {
       },
       isLoading: false,
       isError: false,
+      errorDetail: '',
       isProcessing: false,
       processingMessage: ''
     }
@@ -276,6 +278,7 @@ export default {
     async submitSnapshot() {
       this.isLoading = true
       this.isError = false
+      this.errorDetail = ''
 
       try {
         if (window.electronAPI && window.electronAPI.submitSnapshot) {
@@ -294,6 +297,7 @@ export default {
             this.reset()
           } else {
             this.isError = true
+            this.errorDetail = response?.error || response?.data?.error || ''
             console.error('Snapshot creation failed:', response?.error)
           }
         } else {
@@ -303,6 +307,7 @@ export default {
       } catch (e) {
         console.error('Error creating snapshot:', e)
         this.isError = true
+        this.errorDetail = e?.message || ''
       } finally {
         this.isLoading = false
       }
@@ -324,6 +329,7 @@ export default {
         this.previewUrls.preview = null
       }
       this.isError = false
+      this.errorDetail = ''
       this.isLoading = false
       this.isProcessing = false
       this.processingMessage = ''
