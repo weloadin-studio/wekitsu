@@ -1,6 +1,6 @@
 name: Docker Build and Push
 
-# Builds on the office self-hosted runner (dockerhost) and pushes to the
+# Builds on the office self-hosted runner (Proxmox CT 111) and pushes to the
 # private registry on Proxmox (CT 110). The runner's Docker is already logged
 # in to the registry and trusts its CA, so no secrets are needed here.
 on:
