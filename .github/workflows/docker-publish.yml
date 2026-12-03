@@ -1,63 +1,61 @@
 name: Docker Build and Push
 
+# Builds on the office self-hosted runner (dockerhost) and pushes to the
+# private registry on Proxmox (CT 110). The runner's Docker is already logged
+# in to the registry and trusts its CA, so no secrets are needed here.
 on:
   push:
     branches:
       - deploy
+  workflow_dispatch:
 
 env:
-  REGISTRY: docker.io
-  IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/wekitsu
+  REGISTRY: 192.168.20.200 # switch to registry.weloadin.lan once DNS is set
+  IMAGE_NAME: weloadin/wekitsu
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to DockerHub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       - name: Extract project version
         id: package-version
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
+        run: echo "version=$(node -p "require('./package.json').version" 2>/dev/null || jq -r .version package.json)" >> $GITHUB_OUTPUT
 
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest
-            type=sha,prefix={{branch}}-
-            type=raw,value=${{ steps.package-version.outputs.version }}
+      - name: Refuse to overwrite an existing version
+        run: |
+          IMAGE="$REGISTRY/$IMAGE_NAME:${{ steps.package-version.outputs.version }}"
+          if docker pull -q "$IMAGE" >/dev/null 2>&1; then
+            echo "Version ${{ steps.package-version.outputs.version }} already exists in the registry. Bump the version in package.json."
+            exit 1
+          fi
+          echo "Version ${{ steps.package-version.outputs.version }} is new, building."
 
-      - name: Build and push Docker image
-        id: build-and-push
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          provenance: false
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE_NAME }}:buildcache,mode=max
+      - name: Build image
+        run: |
+          docker build \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }} \
+            -t "$REGISTRY/$IMAGE_NAME:${{ steps.package-version.outputs.version }}" \
+            -t "$REGISTRY/$IMAGE_NAME:latest" \
+            -t "$REGISTRY/$IMAGE_NAME:sha-${GITHUB_SHA::7}" \
+            .
 
-      - name: Image digest
-        run: echo "Image pushed with digest ${{ steps.build-and-push.outputs.digest }}"
+      - name: Push image
+        run: |
+          for tag in "${{ steps.package-version.outputs.version }}" latest "sha-${GITHUB_SHA::7}"; do
+            docker push -q "$REGISTRY/$IMAGE_NAME:$tag"
+          done
+
+      - name: Clean up local tags
+        if: always()
+        run: docker image prune -f --filter "until=168h" >/dev/null || true
